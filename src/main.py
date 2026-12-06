@@ -1,19 +1,57 @@
+import logging
+import time
 from contextlib import asynccontextmanager
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, status, HTTPException, Request
 from pydantic import BaseModel, Field
 from predict import load_model, predict_data
 
+# Next to this file's folder, so the log lands in the same place from any directory.
+LOG_PATH = Path(__file__).resolve().parent.parent / "logs" / "api.log"
+
+
+def setup_logging():
+    """
+    Send the app's log lines to the console and to logs/api.log.
+    The file rolls over at 1 MB and keeps 3 old files, so it cannot grow without limit.
+    """
+    logger = logging.getLogger("api")
+    if logger.handlers:  # already set up, for example after a reload
+        return logger
+    LOG_PATH.parent.mkdir(exist_ok=True)
+    formatter = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+    for handler in (logging.StreamHandler(), RotatingFileHandler(LOG_PATH, maxBytes=1_000_000, backupCount=3)):
+        handler.setFormatter(formatter)
+        logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    return logger
+
+
+logger = setup_logging()
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Runs once when the server starts: read the model into memory and keep it for every request."""
     app.state.model = load_model()
+    logger.info("model loaded")
     yield
 
 
 app = FastAPI(lifespan=lifespan)
+
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    """One log line per request: the method, the path, the status code and how long it took."""
+    start = time.perf_counter()
+    response = await call_next(request)
+    elapsed_ms = (time.perf_counter() - start) * 1000
+    logger.info("%s %s -> %s in %.1f ms", request.method, request.url.path, response.status_code, elapsed_ms)
+    return response
 
 class CarData(BaseModel):
     """
@@ -94,7 +132,9 @@ async def predict_mpg(car: CarData, request: Request):
     try:
         prediction = predict_data(request.app.state.model, [car.model_dump()])
         # One decimal: the model's typical error is about 2 mpg, so more digits mean nothing.
-        return MpgResponse(mpg=round(float(prediction[0]), 1))
+        mpg = round(float(prediction[0]), 1)
+        logger.info("predicted %.1f mpg for %s", mpg, car.model_dump())
+        return MpgResponse(mpg=mpg)
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
