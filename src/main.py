@@ -1,5 +1,7 @@
+from typing import Literal
+
 from fastapi import FastAPI, status, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from predict import predict_data
 
 
@@ -9,23 +11,36 @@ class CarData(BaseModel):
     """
     Pydantic BaseModel representing one car.
 
+    Every limit below is the smallest and largest value in the 392 cleaned training cars. A random
+    forest cannot extrapolate: outside that range it repeats the nearest thing it saw, so the answer
+    would look like a prediction and mean nothing. Pydantic answers 422 instead.
+
     Attributes:
-        cylinders (int): Number of cylinders.
-        displacement (float): Engine size.
-        horsepower (float): Engine power.
-        weight (float): Weight of the car.
-        acceleration (float): Time to accelerate, as in the Auto MPG file.
-        model_year (int): Four-digit model year, 1970 to 1982 in the data.
+        cylinders (int): Number of cylinders: 3, 4, 5, 6 or 8, the counts in the data.
+        displacement (float): Engine size, 68 to 455.
+        horsepower (float): Engine power, 46 to 230.
+        weight (float): Weight of the car, 1613 to 5140.
+        acceleration (float): Time to accelerate, as in the Auto MPG file, 8 to 24.8.
+        model_year (int): Four-digit model year, 1970 to 1982.
         origin (str): usa, europe or japan.
     The Auto MPG file gives no units, so none are stated here.
     """
-    cylinders: int
-    displacement: float
-    horsepower: float
-    weight: float
-    acceleration: float
-    model_year: int
-    origin: str
+    cylinders: Literal[3, 4, 5, 6, 8]
+    displacement: float = Field(ge=68, le=455)
+    horsepower: float = Field(ge=46, le=230)
+    weight: float = Field(ge=1613, le=5140)
+    acceleration: float = Field(ge=8, le=24.8)
+    model_year: int = Field(ge=1970, le=1982)
+    origin: Literal["usa", "europe", "japan"]
+
+    model_config = {
+        "json_schema_extra": {
+            "example": {
+                "cylinders": 4, "displacement": 140, "horsepower": 90, "weight": 2264,
+                "acceleration": 15.5, "model_year": 1971, "origin": "usa",
+            }
+        }
+    }
 
 class MpgResponse(BaseModel):
     mpg: float
@@ -65,12 +80,13 @@ async def predict_mpg(car: CarData):
         }
         Response:
         {
-            "mpg": 26.365
+            "mpg": 26.4
         }
     """
     try:
         prediction = predict_data([car.model_dump()])
-        return MpgResponse(mpg=float(prediction[0]))
+        # One decimal: the model's typical error is about 2 mpg, so more digits mean nothing.
+        return MpgResponse(mpg=round(float(prediction[0]), 1))
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
