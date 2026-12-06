@@ -7,7 +7,8 @@ from typing import Literal
 
 from fastapi import FastAPI, status, HTTPException, Request
 from pydantic import BaseModel, Field
-from predict import load_model, predict_data
+from data import FEATURES
+from predict import load_model, load_metrics, predict_data
 
 # Next to this file's folder, so the log lands in the same place from any directory.
 LOG_PATH = Path(__file__).resolve().parent.parent / "logs" / "api.log"
@@ -36,9 +37,19 @@ logger = setup_logging()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Runs once when the server starts: read the model into memory and keep it for every request."""
-    app.state.model = load_model()
-    logger.info("model loaded")
+    """
+    Runs once when the server starts: read the model into memory and keep it for every request.
+    If the files cannot be read, the server still starts. It logs the real error and answers 503
+    until fixed, which is easier to see and debug than a server that never comes up.
+    """
+    try:
+        app.state.model = load_model()
+        app.state.metrics = load_metrics()
+        logger.info("model loaded")
+    except Exception:
+        app.state.model = None
+        app.state.metrics = None
+        logger.exception("the model could not be loaded")
     yield
 
 
@@ -102,6 +113,28 @@ async def health_ping():
     """Concurrent (multiple tasks can run simultaneously)"""
     return {"status": "healthy"}
 
+@app.get("/health")
+async def health(request: Request):
+    """
+    Is the server ready to answer? "/" says the server is up. This says the model is loaded too.
+    Returns 200 when it is ready and 503 when it is not.
+    """
+    if request.app.state.model is None:
+        raise HTTPException(status_code=503, detail="The model is not loaded.")
+    return {"status": "ready", "model_loaded": True}
+
+@app.get("/model")
+async def model_info(request: Request):
+    """
+    What the loaded model is and how well it did on the held-out cars when it was trained.
+    Returns:
+        The feature names, and train.py's scores: row counts, mae (mean absolute error), the error of
+        guessing the average, and r2.
+    """
+    if request.app.state.metrics is None:
+        raise HTTPException(status_code=503, detail="The model is not loaded.")
+    return {"features": FEATURES, **request.app.state.metrics}
+
 @app.post("/predict", response_model=MpgResponse)
 async def predict_mpg(car: CarData, request: Request):
     """
@@ -112,7 +145,9 @@ async def predict_mpg(car: CarData, request: Request):
         MpgResponse: A response object containing:
             - mpg (float): The predicted miles per gallon
     Raises:
-        HTTPException: Returns a 500 status code with error details if prediction fails.
+        HTTPException: 503 if the model is not loaded. 500 with a fixed message if prediction fails.
+            The real error goes to the log, not to the caller: an exception message can hold file
+            paths and other things a caller should not see.
     Example:
         POST /predict
         {
@@ -129,6 +164,8 @@ async def predict_mpg(car: CarData, request: Request):
             "mpg": 26.4
         }
     """
+    if request.app.state.model is None:
+        raise HTTPException(status_code=503, detail="The model is not loaded.")
     try:
         prediction = predict_data(request.app.state.model, [car.model_dump()])
         # One decimal: the model's typical error is about 2 mpg, so more digits mean nothing.
@@ -136,5 +173,6 @@ async def predict_mpg(car: CarData, request: Request):
         logger.info("predicted %.1f mpg for %s", mpg, car.model_dump())
         return MpgResponse(mpg=mpg)
 
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("prediction failed for %s", car.model_dump())
+        raise HTTPException(status_code=500, detail="Prediction failed. The details are in the server log.")

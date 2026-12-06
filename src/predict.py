@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import joblib
@@ -6,7 +7,9 @@ import pandas as pd
 from data import FEATURES
 
 # Next to this file's folder, so the server works from any directory.
-MODEL_PATH = Path(__file__).resolve().parent.parent / "model" / "auto_mpg_model.joblib"
+MODEL_DIR = Path(__file__).resolve().parent.parent / "model"
+MODEL_PATH = MODEL_DIR / "auto_mpg_model.joblib"
+METRICS_PATH = MODEL_DIR / "metrics.json"
 
 def load_model():
     """
@@ -15,6 +18,14 @@ def load_model():
         model (sklearn.pipeline.Pipeline): The fitted model.
     """
     return joblib.load(MODEL_PATH)
+
+def load_metrics():
+    """
+    Read the scores that train.py wrote next to the model.
+    Returns:
+        metrics (dict): Row counts, mean absolute error, the guess-the-average error and R squared.
+    """
+    return json.loads(METRICS_PATH.read_text())
 
 def predict_data(model, rows):
     """

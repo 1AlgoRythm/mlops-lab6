@@ -1,5 +1,4 @@
 import json
-from pathlib import Path
 
 import joblib
 from sklearn.compose import ColumnTransformer
@@ -9,11 +8,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder
 
 from data import load_data, split_data
-
-# Next to this file's folder, so the script works from any directory.
-MODEL_DIR = Path(__file__).resolve().parent.parent / "model"
-MODEL_PATH = MODEL_DIR / "auto_mpg_model.joblib"
-METRICS_PATH = MODEL_DIR / "metrics.json"
+from predict import MODEL_PATH, METRICS_PATH  # one definition of where the files live
 
 def fit_model(X_train, y_train):
     """
