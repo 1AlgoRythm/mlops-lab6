@@ -1,4 +1,9 @@
+from pathlib import Path
+
 import joblib
+
+# Next to this file's folder, so the server works from any directory.
+MODEL_PATH = Path(__file__).resolve().parent.parent / "model" / "iris_model.pkl"
 
 def predict_data(X):
     """
@@ -8,6 +13,6 @@ def predict_data(X):
     Returns:
         y_pred (numpy.ndarray): Predicted class labels.
     """
-    model = joblib.load("../model/iris_model.pkl")
+    model = joblib.load(MODEL_PATH)
     y_pred = model.predict(X)
     return y_pred

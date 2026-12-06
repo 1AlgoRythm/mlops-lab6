@@ -1,0 +1,5 @@
+# Made when the code runs. Not kept in the repository.
+__pycache__/
+.venv/
+.DS_Store
+logs/
