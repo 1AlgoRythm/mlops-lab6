@@ -15,6 +15,7 @@ Northeastern University). The first commit in this repo is that lab, unchanged.
 ## Contents
 
 - [Overview](#overview)
+- [How the changes map to the lab](#how-the-changes-map-to-the-lab)
 - [What the run shows](#what-the-run-shows)
 - [Requirements](#requirements)
 - [Installation](#installation)
@@ -48,6 +49,28 @@ see what it is doing.
 | `src/main.py` | The server: checks each request, loads the model once, logs, and answers |
 | `src/predict.py` | Reads the saved model and turns cars into predictions |
 | `scripts/measure.py` | Measures a running server: refusals, one request, batch against single, and load |
+
+## How the changes map to the lab
+
+The upstream lab teaches six things: reading a request body, converting its values, validating them,
+handling errors, running handlers with `async`, and the `/docs` page. The course's Session 2 slides pair
+the API lab with "add logging to your pipeline". Each row says what this repo did with one of them and
+where the evidence is.
+
+| The lab teaches | What this repo does with it | Evidence |
+|---|---|---|
+| **Pydantic models read and check the request body** | `CarData` has seven fields. A batch request is a list of `CarData`, so every car is checked by the same rules and an error names the car (`body.cars.3.origin`) | [Each change](#each-change-on-the-auto-mpg-model), Batch row |
+| **Validation: a bad request gets a 422** | Every number is limited to the range in the training data, and `cylinders` and `origin` are fixed sets. The Iris API answered 200 for -50 and 1,000,000,000 | [The lab as handed out](#the-lab-as-handed-out-iris) and Request checks row |
+| **Conversion: Pydantic turns `"5.1"` into a float** | Still true for the number fields. `"2264"` for `weight` and `"1971"` for `model_year` are accepted, `"heavy"` gets a 422, and `1971.5` for `model_year` is refused. `cylinders` is a fixed set, so the text `"4"` is refused while `4.0` is accepted | Tested on 2026-12-05 against the final code |
+| **Error handling with `HTTPException`** | 503 when the model is not loaded, 500 with a fixed message when a prediction fails, and the real error goes to the log | Errors row |
+| **`async` handlers** | Measured against plain `def` and extra worker processes. `async def` stays: it has the higher throughput, though `/health` waits behind a prediction | [Handler type and worker processes](#handler-type-and-worker-processes) |
+| **The `/docs` page** | The model carries an example, so "Try it out" is pre-filled. Two new screenshots | [What the run shows](#what-the-run-shows) |
+| **Logging (Session 2 slides)** | One line per request and per prediction, to the console and a rolling file | Logging row |
+
+Some changes go past those six. The model and data are different from the repo's (the course asks that
+a lab differs from the repo, for example by a different dataset or model). `/health` and `/model` and the
+batch endpoint are my own additions, under the Session 2 slide's "Assignment 2: Create a API of your
+choice" (the slide's own wording).
 
 ## What the run shows
 
@@ -220,7 +243,9 @@ the nearest thing it saw, and the answer looks like a prediction but means nothi
 - **The model.** A decision tree on Iris (a class, 0, 1 or 2) became a random forest of 100 trees that
   predicts mpg, a number, rounded to 0.1 because the typical error is about 2 mpg. Origin is turned
   into one 0/1 column per origin inside the saved model, so the server needs no separate step. The
-  split is the lab's own: 30% held out, seed 12.
+  split is the lab's own: 30% held out, seed 12. A forest was chosen because it handles numbers on very
+  different scales without rescaling them and needed no tuning to beat guessing the average. The
+  settings (100 trees, seed 12) were not tuned, so the 2.06 mpg error is a starting point.
 - **`train.py` writes `metrics.json`** next to the model. The old `iris_model.pkl` is gone.
 - **`requirements.txt`** gains `pandas`.
 - **The Iris screenshots stay** in `assets/` because the kept lab text below still shows them.
