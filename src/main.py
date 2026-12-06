@@ -5,28 +5,35 @@ from predict import predict_data
 
 app = FastAPI()
 
-class IrisData(BaseModel):
+class CarData(BaseModel):
     """
-    Pydantic BaseModel representing iris flower measurements.
+    Pydantic BaseModel representing one car.
 
     Attributes:
-        petal_length (float): The length of the iris flower's petal in centimeters.
-        sepal_length (float): The length of the iris flower's sepal in centimeters.
-        petal_width (float): The width of the iris flower's petal in centimeters.
-        sepal_width (float): The width of the iris flower's sepal in centimeters.
+        cylinders (int): Number of cylinders.
+        displacement (float): Engine size.
+        horsepower (float): Engine power.
+        weight (float): Weight of the car.
+        acceleration (float): Time to accelerate, as in the Auto MPG file.
+        model_year (int): Four-digit model year, 1970 to 1982 in the data.
+        origin (str): usa, europe or japan.
+    The Auto MPG file gives no units, so none are stated here.
     """
-    petal_length: float
-    sepal_length: float
-    petal_width: float
-    sepal_width: float
+    cylinders: int
+    displacement: float
+    horsepower: float
+    weight: float
+    acceleration: float
+    model_year: int
+    origin: str
 
-class IrisResponse(BaseModel):
-    response:int
+class MpgResponse(BaseModel):
+    mpg: float
 
 
 
-"""Modern web apps use a technique named routing. This helps the user remember the URLs. 
-For instance, instead of having /booking.php they see /booking/. Instead of /account.asp?id=1234/ 
+"""Modern web apps use a technique named routing. This helps the user remember the URLs.
+For instance, instead of having /booking.php they see /booking/. Instead of /account.asp?id=1234/
 they’d see /account/1234/."""
 
 @app.get("/", status_code=status.HTTP_200_OK)
@@ -34,45 +41,36 @@ async def health_ping():
     """Concurrent (multiple tasks can run simultaneously)"""
     return {"status": "healthy"}
 
-@app.post("/predict", response_model=IrisResponse)
-async def predict_iris(iris_features: IrisData):
+@app.post("/predict", response_model=MpgResponse)
+async def predict_mpg(car: CarData):
     """
-    Predict the iris flower species based on provided features.
-    This endpoint accepts iris flower measurements and returns the predicted species class.
+    Predict a car's miles per gallon from its features.
     Args:
-        iris_features (IrisData): An IrisData object containing:
-            - sepal_length (float): Length of the sepal in cm
-            - sepal_width (float): Width of the sepal in cm
-            - petal_length (float): Length of the petal in cm
-            - petal_width (float): Width of the petal in cm
+        car (CarData): A CarData object with the seven features.
     Returns:
-        IrisResponse: A response object containing:
-            - response (int): The predicted iris species class (0, 1, or 2)
+        MpgResponse: A response object containing:
+            - mpg (float): The predicted miles per gallon
     Raises:
         HTTPException: Returns a 500 status code with error details if prediction fails.
     Example:
         POST /predict
         {
-            "sepal_length": 5.1,
-            "sepal_width": 3.5,
-            "petal_length": 1.4,
-            "petal_width": 0.2
+            "cylinders": 4,
+            "displacement": 140,
+            "horsepower": 90,
+            "weight": 2264,
+            "acceleration": 15.5,
+            "model_year": 1971,
+            "origin": "usa"
         }
         Response:
         {
-            "response": 0
+            "mpg": 26.365
         }
     """
     try:
-        features = [[iris_features.sepal_length, iris_features.sepal_width,
-                    iris_features.petal_length, iris_features.petal_width]]
+        prediction = predict_data([car.model_dump()])
+        return MpgResponse(mpg=float(prediction[0]))
 
-        prediction = predict_data(features)
-        return IrisResponse(response=int(prediction[0]))
-    
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
-    
-
-
-    
