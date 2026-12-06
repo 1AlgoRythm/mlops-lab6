@@ -1,3 +1,326 @@
+# FastAPI Lab 1 – An API That Predicts Fuel Economy
+
+An API is a program that waits for requests over the network and answers them. This repo takes the
+course's FastAPI Lab 1, which serves a small flower-classifying model through one endpoint, and turns
+it into a service that predicts a car's miles per gallon (mpg) from seven facts about the car. It
+refuses requests the model cannot answer sensibly, loads the model once, keeps a log, tells you whether
+it is ready, scores up to 100 cars in one request, and comes with a script that measures all of it.
+
+The model is a random forest trained on the UCI Auto MPG data, cleaned (see [Data](#data)). On 118 cars
+it never saw, it is off by 2.06 mpg on average. Always guessing the average is off by 7.34.
+
+Based on `Labs/API_Labs/FastAPI_Labs` from https://github.com/raminmohammadi/MLOps (MLOps, DADS 7305,
+Northeastern University). The first commit in this repo is that lab, unchanged.
+
+## Contents
+
+- [Overview](#overview)
+- [What the run shows](#what-the-run-shows)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Usage](#usage)
+- [Data](#data)
+- [Project Structure](#project-structure)
+- [Changes From the Upstream Lab](#changes-from-the-upstream-lab)
+- [Measurements](#measurements)
+- [Known Limitations](#known-limitations)
+- [Lessons Learned](#lessons-learned)
+
+## Overview
+
+The upstream lab trains a decision tree on the 150 Iris flowers, saves it, and serves it with FastAPI
+and uvicorn through `GET /` and `POST /predict`. This repo keeps that shape and changes what a real
+service needs: what it accepts, what it does when something goes wrong, how it starts, and how you can
+see what it is doing.
+
+| Endpoint | What it does |
+|---|---|
+| `GET /` | The lab's own check that the server is up |
+| `GET /health` | 200 when the model is loaded, 503 when it is not |
+| `GET /model` | The feature names and the scores from training |
+| `POST /predict` | One car in, one mpg out |
+| `POST /predict/batch` | 1 to 100 cars in, one mpg per car out, in the same order |
+| `GET /docs` | FastAPI's own page for trying every endpoint in a browser |
+
+| Part | What happens |
+|---|---|
+| `src/train.py` | Trains the forest, saves it to `model/`, and writes the held-out scores next to it |
+| `src/main.py` | The server: checks each request, loads the model once, logs, and answers |
+| `src/predict.py` | Reads the saved model and turns cars into predictions |
+| `scripts/measure.py` | Measures a running server: refusals, one request, batch against single, and load |
+
+## What the run shows
+
+The training scores, from `model/metrics.json`, on 118 held-out cars (274 trained on):
+
+| Measure | Value |
+|---|---|
+| Mean absolute error | 2.055 mpg |
+| Error when always guessing the training average | 7.343 mpg |
+| R squared | 0.854 |
+
+A request and its answer:
+
+```
+POST /predict
+{"cylinders": 4, "displacement": 140, "horsepower": 90, "weight": 2264,
+ "acceleration": 15.5, "model_year": 1971, "origin": "usa"}
+
+200  {"mpg": 26.4}
+```
+
+The page FastAPI builds for the new API, with the example above filled in and run:
+
+![The docs page](assets/docs_auto_mpg.png)
+
+![Running POST /predict from the docs page](assets/predict_response_auto_mpg.png)
+
+## Requirements
+
+- Python 3.12. Tested on 3.12.15 on macOS. Other Python versions and other systems were not tried.
+- The packages in `requirements.txt`, all pinned: `scikit-learn==1.5.1`, `fastapi[all]==0.111.1`
+  (which brings uvicorn and httpx) and `pandas==3.1.2`.
+
+## Installation
+
+```bash
+git clone https://github.com/1AlgoRythm/mlops-lab6.git
+cd mlops-lab6
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+## Usage
+
+The repo already holds a trained model, so you can serve straight away. Run these from the repo root.
+
+```bash
+uvicorn main:app --app-dir src            # serve on http://127.0.0.1:8000
+```
+
+Then open http://127.0.0.1:8000/docs, or use curl:
+
+```bash
+curl http://127.0.0.1:8000/health
+curl http://127.0.0.1:8000/model
+curl -X POST http://127.0.0.1:8000/predict -H 'Content-Type: application/json' \
+  -d '{"cylinders": 4, "displacement": 140, "horsepower": 90, "weight": 2264,
+       "acceleration": 15.5, "model_year": 1971, "origin": "usa"}'
+```
+
+Other commands:
+
+```bash
+python src/train.py                       # retrain; rewrites model/ (the result is the same every time)
+python src/clean_data.py                  # rebuild data/auto_mpg_clean.csv from the raw file
+python scripts/measure.py                 # with the server running; add a URL for another port
+```
+
+Every request and every prediction is also written to `logs/api.log`, which Git ignores. `--reload`
+works as in the lab and is for development only.
+
+## Data
+
+The data is the Auto MPG file from the UCI Machine Learning Repository: city-cycle fuel use for
+cars from 1970 to 1982. The raw file is kept untouched in `data/raw/auto_mpg_uci.csv`. Credit:
+Quinlan, R. (1993). Auto MPG. UCI Machine Learning Repository. https://doi.org/10.24432/C5859H.
+Licence: CC BY 4.0. It is the same file, cleaned the same way, as in my Docker lab.
+
+`src/clean_data.py` writes `data/auto_mpg_clean.csv`. What it changes:
+
+- **398 rows become 392.** Six rows have no horsepower. They are dropped instead of filled in.
+- **Car names:** the raw file wrote commas where spaces belong ("ford,pinto"). They are now spaces.
+- **Make:** a new column holds the first word of the name. 15 rows had spelling slips or short
+  forms and were fixed: `chevroelt` and `chevy` to `chevrolet`, `maxda` to `mazda`, `toyouta` to
+  `toyota`, `vokswagen` and `vw` to `volkswagen`, `mercedes` to `mercedes-benz`.
+- **Origin:** the codes 1, 2 and 3 become `usa`, `europe` and `japan`. The UCI file does not define
+  the codes. These labels were checked against the makes under each code (Ford and Chevrolet under 1,
+  Volkswagen and Peugeot under 2, Toyota and Datsun under 3).
+- **Model year:** 70 to 82 become 1970 to 1982.
+- **Checks before writing:** no missing values, no duplicate rows, mpg between 5 and 60.
+
+The UCI file gives no units. The model does not need them, so none are stated here.
+`make` and `car_name` are kept for people to read and are not used to train.
+
+The API's limits come from this file. Each number must lie between the smallest and largest value
+among the 392 cars, because a random forest cannot extrapolate: outside what it has seen it repeats
+the nearest thing it saw, and the answer looks like a prediction but means nothing.
+
+| Field | Accepted |
+|---|---|
+| `cylinders` | 3, 4, 5, 6 or 8 |
+| `displacement` | 68 to 455 |
+| `horsepower` | 46 to 230 |
+| `weight` | 1613 to 5140 |
+| `acceleration` | 8 to 24.8 |
+| `model_year` | 1970 to 1982 |
+| `origin` | `usa`, `europe` or `japan` (lower case) |
+
+## Project Structure
+
+```
+.
+├── README.md
+├── requirements.txt
+├── .gitignore
+├── assets/
+│   ├── api_response.png          the lab's screenshots of the Iris API, as handed out
+│   ├── docs.png
+│   ├── docs_auto_mpg.png         the same page for this API
+│   └── predict_response_auto_mpg.png
+├── data/
+│   ├── auto_mpg_clean.csv        what the model trains on
+│   └── raw/auto_mpg_uci.csv      as downloaded, untouched
+├── model/
+│   ├── auto_mpg_model.joblib     the trained model (2.1 MB)
+│   └── metrics.json              the held-out scores
+├── scripts/
+│   └── measure.py
+└── src/
+    ├── __init__.py
+    ├── clean_data.py
+    ├── data.py                   loads and splits the data
+    ├── main.py                   the server
+    ├── predict.py                loads the model and predicts
+    └── train.py
+```
+
+## Changes From the Upstream Lab
+
+### Fixed
+
+- **The README's run command did not work.** Step 3 said `uvicorn app:main --reload`. It fails with
+  `Could not import module "app"`. The lab's own later section had the right form, `main:app`.
+- **Paths depended on the folder you ran from.** `train.py` and `predict.py` opened `../model/...`, so
+  `python src/train.py` from the repo root failed with `FileNotFoundError`. They now find the model
+  next to the code.
+- **A request the model should refuse got an answer.** Iris measurements of -50 and 1,000,000,000 came
+  back as a normal class. Now each field has a limit (see [Data](#data)).
+- **A missing model file leaked a file path.** The 500 error's message held the path. Now the answer
+  is a fixed 503 or 500 message, and the detail goes to the log.
+
+### Added
+
+- **The Auto MPG data and its cleaning script** (`data/`, `src/clean_data.py`).
+- **Request checks.** Limits on every number, a fixed set of cylinder counts and origins, and an
+  example that the docs page fills in for you.
+- **A model that loads once.** `lifespan` reads it when the server starts. The server also starts if
+  the file is missing or broken: it logs the error and answers 503 until fixed.
+- **Logging.** One line per request (method, path, status, milliseconds) and one per prediction, to the
+  console and to `logs/api.log`, which rolls over at 1 MB and keeps 3 old files.
+- **`GET /health` and `GET /model`.**
+- **`POST /predict/batch`.** Up to 100 cars. A bad car is reported by position, for example
+  `body.cars.3.origin`.
+- **`scripts/measure.py`**, which produced every number in [Measurements](#measurements).
+- **`.gitignore`** and two new screenshots.
+
+### Changed
+
+- **The model.** A decision tree on Iris (a class, 0, 1 or 2) became a random forest of 100 trees that
+  predicts mpg, a number, rounded to 0.1 because the typical error is about 2 mpg. Origin is turned
+  into one 0/1 column per origin inside the saved model, so the server needs no separate step. The
+  split is the lab's own: 30% held out, seed 12.
+- **`train.py` writes `metrics.json`** next to the model. The old `iris_model.pkl` is gone.
+- **`requirements.txt`** gains `pandas`.
+- **The Iris screenshots stay** in `assets/` because the kept lab text below still shows them.
+
+## Measurements
+
+One Mac with 10 cores, Python 3.12.15, one server process unless it says otherwise. Each timing is
+one run unless it says three. The numbers for earlier commits came from throwaway scripts that sent the
+same requests. `scripts/measure.py` is the same test in one file, and was run on the last commit.
+
+### The lab as handed out (Iris)
+
+| Check | Result |
+|---|---|
+| `uvicorn app:main --reload`, as the README says | Fails: `Could not import module "app"` |
+| `python train.py` from `src/` | Works. The saved model comes out byte for byte the same |
+| `python src/train.py` from the repo root | `FileNotFoundError` |
+| 500 valid requests, one after another | Median 0.42 ms, p95 0.64 ms. The 2 KB model is read on every request |
+| `sepal_length` -50 and `sepal_width` 1,000,000,000 | 200, class 0 |
+| Text where a number goes | 422 |
+| 3 of the 4 fields missing | 422, with 3 errors |
+| Model file missing | 500, and the message names `../model/iris_model.pkl` |
+
+### Each change, on the Auto MPG model
+
+| Change | Before | After |
+|---|---|---|
+| Request checks | Origin `mars`: 200 and 26.23 mpg. 50 cylinders, weight -5, horsepower 1,000,000, year 1850: 200 and 26.26 mpg | Both 422, naming the field and the allowed values. All five ranges were checked at their exact edges against the data: the edge value passes, one step beyond fails |
+| Load the model once | Median 7.64 ms, p95 8.45 ms per request. The 2.1 MB model was read each time | Median 1.66 ms, p95 1.92 ms |
+| Logging | Median 1.66 ms | Median 1.98 ms, so about 0.3 ms per request. 502 successful predictions wrote 502 prediction lines, and 4 refused requests wrote 4 lines. During the fresh-clone run the file passed 1 MB and rolled over: `api.log.1` appeared |
+| Errors | Model file missing: 500 with the server's file path in the message | Missing file, a corrupt file and a prediction that raises: a fixed message (503 or 500). The real error is in the log. No path or secret text reached the response in any of the three |
+| Batch of 100 cars | 100 single requests: median 198 to 208 ms | One request: median 2.8 to 2.9 ms, about 70 times less. The 100 answers equal the 100 single answers, in order |
+
+In the last row, one request of one car took 1.9 to 2.0 ms in the final runs, and the whole batch of 100
+took 2.8 to 2.9 ms, so each extra car in a batch costs well under 0.1 ms.
+
+### Handler type and worker processes
+
+`POST /predict` as `async def` (the lab's choice), as plain `def`, and `async def` behind more worker
+processes. 16 requests at a time, 2,400 predictions, three runs each. `/health` was asked every 20 ms
+during the load. Idle, it takes 0.34 ms at the median (300 requests, p95 0.47 ms).
+
+| Setup | Predictions a second | One prediction, median / p95 | `/health`, median |
+|---|---|---|---|
+| `async def`, one process (kept) | 540, 549, 554 | 28 to 29 ms / 31 to 34 ms | 18 to 19 ms |
+| plain `def`, one process | 419, 419, 423 | 37 to 38 ms / 52 to 53 ms | 11 to 12 ms |
+| `async def`, 2 workers | 737, 930, 719 | 11 to 16 ms / 22 to 64 ms | 10 to 13 ms |
+| `async def`, 4 workers | 648, 626, 649 | 10 ms / 82 to 93 ms | 23 to 26 ms |
+
+Running the model inside `async def` blocks the server's event loop while it computes, because
+`predict` is plain CPU work and not waiting. That is why `/health` slows from 0.34 ms when idle to about
+19 ms under load. Plain `def` moves the work to threads and `/health` improves to about 12 ms, but the
+throughput is 23% lower. It was tried and **not kept**. Two workers raised throughput to 719 to 930 a
+second and four workers to 626 to 649, with longer slow tails (p95 up to 93 ms). The load comes from
+one Python process on the same Mac, so it may be the limit, not the server. This does not show how many
+workers are best.
+
+## Known Limitations
+
+- **Small and old.** 392 cars from 1970 to 1982. The model says nothing about a car built today, and
+  the limits refuse anything outside that range.
+- **One model, one split.** 118 held-out cars. The error of 2.06 mpg and the R squared of 0.854 would
+  move with another seed. No tuning was done.
+- **Timings come from one Mac.** Other machines will differ. Each is one run unless it says three, and
+  a single request varies by a millisecond or two.
+- **The load test is crude.** The client runs on the same computer as the server. The worker results
+  are noisy and do not say how many workers to use.
+- **Logging with several workers was not tested.** The log file rolls over, and rolling over while
+  several server processes write to the same file was not tried.
+- **The model is read at start-up only.** To use a retrained model, restart the server.
+- **Origin is case-sensitive.** `USA` is refused.
+- **No login, no HTTPS and no rate limit.** Anyone who can reach the port can use it, and `/predict`
+  writes the values it receives to the log.
+- **Only run on macOS with Python 3.12.**
+- **Other lab folders not used.** `API_Labs/Streamlit_Labs` and `API_Labs/FLASK_GCP_LAB` are not part
+  of this repo.
+- **No automated tests and no CI.** `scripts/measure.py` and a run from a fresh clone are the checks.
+
+## Lessons Learned
+
+- **Checking input is part of what a model promises.** The forest answered for 50 cylinders and a
+  weight of -5 as calmly as for a real car. The 422 is the only thing that tells a caller the answer
+  would have been meaningless.
+- **Do slow work once.** Reading the model on every request cost about 6 of the 7.6 ms. Loading it at
+  start-up removed that, and the answers did not change.
+- **`async def` does not make computing concurrent.** It helps when a handler waits. A model's
+  `predict` does not wait, so it holds the event loop, and `/health` slows down under load. Plain `def`
+  cured that and cost throughput.
+- **An error message is output too.** An exception message can hold file paths or other details. The
+  caller gets a fixed message and the log gets the traceback.
+- **Overhead is per request, not per car.** One request of 100 cars took 2.8 to 2.9 ms. One request of 1
+  car took 1.9 to 2.0 ms.
+- **Measure before believing.** Plain `def` looked like the textbook fix and lowered throughput. More
+  workers helped in one test and not in the next. The README says what each one did.
+
+# Original lab README (kept for reference)
+
+This is the lab's README as it was in the first commit. Its step 3 has the wrong command (see
+[Fixed](#fixed)), and its screenshots show the original Iris API.
+
 
 ---
 - Video Explanation: [FastAPI lab](https://www.youtube.com/watch?v=KReburHqRIQ&list=PLcS4TrUUc53LeKBIyXAaERFKBJ3dvc9GZ&index=4)
@@ -54,7 +377,7 @@ Note:
     ```
 3. To serve the trained model as an API, run:
     ```bash
-    uvicorn main:app --reload
+    uvicorn app:main --reload
     ```
 4. Testing endpoints - to view the documentation of your api model you can use [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) (or) [http://localhost:8000/docs](http://localhost:8000/docs) after you run you run your FastAPI app.
     
