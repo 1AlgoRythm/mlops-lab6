@@ -1,11 +1,19 @@
+from contextlib import asynccontextmanager
 from typing import Literal
 
-from fastapi import FastAPI, status, HTTPException
+from fastapi import FastAPI, status, HTTPException, Request
 from pydantic import BaseModel, Field
-from predict import predict_data
+from predict import load_model, predict_data
 
 
-app = FastAPI()
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Runs once when the server starts: read the model into memory and keep it for every request."""
+    app.state.model = load_model()
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
 
 class CarData(BaseModel):
     """
@@ -57,7 +65,7 @@ async def health_ping():
     return {"status": "healthy"}
 
 @app.post("/predict", response_model=MpgResponse)
-async def predict_mpg(car: CarData):
+async def predict_mpg(car: CarData, request: Request):
     """
     Predict a car's miles per gallon from its features.
     Args:
@@ -84,7 +92,7 @@ async def predict_mpg(car: CarData):
         }
     """
     try:
-        prediction = predict_data([car.model_dump()])
+        prediction = predict_data(request.app.state.model, [car.model_dump()])
         # One decimal: the model's typical error is about 2 mpg, so more digits mean nothing.
         return MpgResponse(mpg=round(float(prediction[0]), 1))
 
