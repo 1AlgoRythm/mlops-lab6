@@ -102,6 +102,13 @@ class CarData(BaseModel):
 class MpgResponse(BaseModel):
     mpg: float
 
+class BatchRequest(BaseModel):
+    """Between 1 and 100 cars. Each car is checked by the same CarData rules as a single request."""
+    cars: list[CarData] = Field(min_length=1, max_length=100)
+
+class BatchResponse(BaseModel):
+    mpg: list[float]  # in the same order as the cars that were sent
+
 
 
 """Modern web apps use a technique named routing. This helps the user remember the URLs.
@@ -175,4 +182,31 @@ async def predict_mpg(car: CarData, request: Request):
 
     except Exception:
         logger.exception("prediction failed for %s", car.model_dump())
+        raise HTTPException(status_code=500, detail="Prediction failed. The details are in the server log.")
+
+@app.post("/predict/batch", response_model=BatchResponse)
+async def predict_batch(batch: BatchRequest, request: Request):
+    """
+    Predict miles per gallon for up to 100 cars in one request.
+    One request that carries 100 cars pays the cost of a request once, and the model scores all
+    100 rows in one call. 100 separate requests pay it 100 times.
+    Args:
+        batch (BatchRequest): {"cars": [CarData, ...]}, 1 to 100 cars.
+    Returns:
+        BatchResponse: {"mpg": [...]}, one number per car, in the order sent.
+    Raises:
+        HTTPException: 422 if any car breaks a rule (the error names which car, for example
+            body.cars.3.origin), 503 if the model is not loaded, 500 with a fixed message if
+            prediction fails.
+    """
+    if request.app.state.model is None:
+        raise HTTPException(status_code=503, detail="The model is not loaded.")
+    try:
+        predictions = predict_data(request.app.state.model, [car.model_dump() for car in batch.cars])
+        mpg = [round(float(p), 1) for p in predictions]
+        logger.info("predicted a batch of %d cars, mean %.1f mpg", len(mpg), sum(mpg) / len(mpg))
+        return BatchResponse(mpg=mpg)
+
+    except Exception:
+        logger.exception("batch prediction failed for %d cars", len(batch.cars))
         raise HTTPException(status_code=500, detail="Prediction failed. The details are in the server log.")
